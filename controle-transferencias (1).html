@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Controle de transferências</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{
+  color-scheme: light;
+  --bg:#eef1f4; --surface:#ffffff; --ink:#16202a; --muted:#5d6b79; --line:#d9dfe5;
+  --primary:#0b5cab; --primary-ink:#ffffff; --ok:#0f7a55; --ok-bg:#e1f3ec;
+  --pix:#0e7c86; --boleto:#9a5b00; --tef:#6a3fb0;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+  --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme: dark;
+    --bg:#0f151b; --surface:#17202a; --ink:#e8edf2; --muted:#93a1af; --line:#2a3541;
+    --primary:#6aa8ff; --primary-ink:#08121f; --ok:#3ecf9a; --ok-bg:#12332a;
+    --pix:#4fc3cf; --boleto:#e6a94d; --tef:#b69af0;
+  }
+}
+*{box-sizing:border-box}
+html{height:100%}
+body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:15px/1.45 var(--sans);
+  padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+.wrap{max-width:1040px;margin:0 auto;padding:20px 16px 80px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:16px}
+h1{font-size:22px;font-weight:600;margin:0;letter-spacing:-.01em}
+.file{color:var(--muted);font-size:13px;margin-top:2px}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+button,.btn,select.btn{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:9px 14px}
+.btn.primary{background:var(--primary);color:var(--primary-ink);border-color:var(--primary);font-weight:500}
+button:focus-visible,.btn:focus-within,input:focus-visible+.box{outline:2px solid var(--primary);outline-offset:2px}
+.btn input{position:absolute;opacity:0;width:0;height:0}
+
+.summary{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+.nums{display:flex;flex-wrap:wrap;gap:8px 32px;align-items:baseline}
+.big{font-size:26px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.lbl{font-size:13px;color:var(--muted)}
+.bar{height:8px;background:var(--line);border-radius:99px;margin-top:12px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--ok);width:0;transition:width .3s}
+
+.drop{border:2px dashed var(--line);border-radius:12px;padding:48px 16px;text-align:center;color:var(--muted);background:var(--surface)}
+.drop strong{display:block;color:var(--ink);font-size:17px;margin-bottom:6px}
+body.dragging .drop,body.dragging .summary{border-color:var(--primary)}
+
+.list{display:grid;gap:8px}
+.row{display:grid;grid-template-columns:auto 1fr auto auto;gap:10px 14px;align-items:center;
+  background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 14px;
+  transition:opacity .22s,transform .22s}
+.row.leaving{opacity:0;transform:translateX(24px)}
+.row.is-done{background:transparent;opacity:.75}
+.row.is-done .name{text-decoration:line-through;color:var(--muted)}
+
+.check{position:relative;display:block;width:30px;height:30px;cursor:pointer}
+.check input{position:absolute;inset:0;opacity:0;cursor:pointer;margin:0}
+.box{position:absolute;inset:0;border:2px solid var(--muted);border-radius:8px;background:var(--surface);display:grid;place-items:center}
+.box svg{width:18px;height:18px;opacity:0;stroke:var(--primary-ink);stroke-width:3;fill:none}
+.check input:checked+.box{background:var(--ok);border-color:var(--ok)}
+.check input:checked+.box svg{opacity:1}
+
+.who{min-width:0}
+.name{font-weight:600;overflow-wrap:anywhere}
+.namecopy{display:block;max-width:100%;margin:0;padding:0;background:none;border:0;border-radius:0;text-align:left;color:inherit}
+.namecopy:hover{color:var(--primary)}
+.namecopy.ok{color:var(--ok)}
+.badge{display:inline-block;font-size:12px;font-weight:600;padding:1px 8px;border-radius:99px;border:1px solid currentColor;margin-left:8px;vertical-align:1px}
+.badge.pix{color:var(--pix)} .badge.boleto{color:var(--boleto)} .badge.tef{color:var(--tef)}
+.extras{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+
+.chip{display:inline-flex;flex-direction:column;align-items:flex-start;text-align:left;gap:0;padding:5px 10px;border-radius:8px;
+  border:1px solid var(--line);background:var(--bg);max-width:100%;transition:background .15s,border-color .15s}
+.chip:hover{border-color:var(--primary)}
+.chip .k{font-size:11px;color:var(--muted)}
+.chip .v{font-family:var(--mono);font-size:13px;max-width:34ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip.main{min-width:150px;padding:7px 12px;background:var(--surface)}
+.chip.key .v{max-width:26ch}
+.chip.val .v{font-size:16px;font-weight:500;font-variant-numeric:tabular-nums}
+.chip.ok{background:var(--ok-bg);border-color:var(--ok)}
+.chip.ok .k{color:var(--ok)}
+
+details{margin-top:24px}
+summary{cursor:pointer;color:var(--muted);font-weight:500;padding:8px 0}
+.undo{font-size:13px;padding:5px 10px}
+
+.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translate(-50%,20px);opacity:0;
+  background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:99px;font-size:14px;pointer-events:none;transition:.2s}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.msg{color:#b3261e;margin:0 0 12px}
+.gen{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+.gen h2{font-size:16px;font-weight:600;margin:0 0 4px}
+.gen .sub{color:var(--muted);font-size:13px;margin:0 0 12px}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px 14px;margin-bottom:14px}
+.fields label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.fields input,.fields select{font:14px var(--mono);color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-width:0}
+.fields select{font-family:var(--sans)}
+.genbtns{display:flex;flex-wrap:wrap;gap:8px}
+.genbtns button:disabled{opacity:.45;cursor:not-allowed}
+.warn{margin:12px 0 0;padding:10px 12px;border-radius:8px;background:var(--bg);border:1px solid var(--boleto);font-size:13px}
+.warn ul{margin:4px 0 0;padding-left:18px}
+@media (max-width:720px){
+  .row{grid-template-columns:auto 1fr}
+  .row .chip.main{grid-column:2}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Controle de transferências</h1>
+      <div class="file" id="fileName">Nenhuma planilha carregada</div>
+    </div>
+    <div class="actions">
+      <select class="btn" id="sortSel" title="Ordenar lista">
+        <option value="orig">Ordem original</option>
+        <option value="name">Por nome (A–Z)</option>
+        <option value="type">Por tipo: PIX, TEF, Boleto</option>
+      </select>
+      <label class="btn primary">Carregar planilha<input type="file" id="fileInput" accept=".xlsx,.xls,.xlsm,.csv"></label>
+      <button id="clearBtn" hidden>Limpar tudo</button>
+    </div>
+  </header>
+
+  <p class="msg" id="msg" hidden></p>
+
+  <section class="gen" id="gen" hidden>
+    <h2>Gerar planilhas do sistema</h2>
+    <p class="sub">Monta as planilhas padrão a partir da planilha do cliente: <b>PIX</b> com os lançamentos PIX e <b>Transferências</b> com os lançamentos TEF. Boletos não entram.</p>
+    <div class="fields">
+      <label>CPF/CNPJ de origem<input id="oDoc" autocomplete="off"></label>
+      <label>Conta de origem<input id="oConta" autocomplete="off"></label>
+      <label>Data da Solicitação TEF (sempre hoje)<input id="oData" readonly tabindex="-1"></label>
+      <label>Finalidade (Transferências)<select id="oFin"></select></label>
+    </div>
+    <div class="genbtns">
+      <button class="btn primary" id="btnPix">Baixar planilha PIX</button>
+      <button class="btn primary" id="btnTef">Baixar planilha Transferências</button>
+    </div>
+    <div id="genWarn"></div>
+  </section>
+
+  <div id="app"></div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function(){
+  var STORE = 'transferencias:v1';
+  var state = { file:'', items:[], done:{}, sort:'orig' };
+  var $ = function(s){ return document.querySelector(s); };
+  var app = $('#app');
+
+  /* ---------- utilidades ---------- */
+  function esc(s){ return String(s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+  function brl(n){ return n.toLocaleString('pt-BR',{style:'currency',currency:'BRL'}); }
+  function norm(s){ return String(s==null?'':s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase(); }
+  function toNum(v){
+    if(typeof v==='number') return v;
+    var s=String(v||'').replace(/[^\d,.-]/g,'');
+    if(!s) return 0;
+    if(s.indexOf(',')>-1) s=s.replace(/\./g,'').replace(',','.');
+    return parseFloat(s)||0;
+  }
+  function save(){ try{ localStorage.setItem(STORE, JSON.stringify(state)); }catch(e){} }
+  function load(){ try{ var s=JSON.parse(localStorage.getItem(STORE)||'null'); if(s&&s.items) state=s; }catch(e){} }
+  var toastT;
+  function toast(t){ var el=$('#toast'); el.textContent=t; el.classList.add('show'); clearTimeout(toastT); toastT=setTimeout(function(){el.classList.remove('show');},1400); }
+  function showMsg(t){ var m=$('#msg'); m.textContent=t||''; m.hidden=!t; }
+
+  /* ---------- leitura da planilha ---------- */
+  // A planilha repete o bloco TITULARIDADE…VALOR em várias colunas; lemos todos os blocos.
+  function parseSheet(ws){
+    var ref = XLSX.utils.decode_range(ws['!ref']);
+    ref.e.c = Math.min(ref.e.c, 199);          // ignora as milhares de colunas vazias
+    ws['!ref'] = XLSX.utils.encode_range(ref);
+    var rows = XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:''});
+    if(!rows.length) return [];
+    var head = rows[0].map(norm), starts=[];
+    head.forEach(function(h,c){ if(h==='TITULARIDADE') starts.push(c); });
+    var items=[];
+    starts.forEach(function(s,bi){
+      var end = bi+1<starts.length ? starts[bi+1] : head.length;
+      var col={};
+      for(var c=s;c<end;c++){
+        var h=head[c];
+        if(h==='TITULARIDADE') col.nome=c;
+        else if(h.indexOf('CNPJ')===0) col.doc=c;
+        else if(h==='BANCO') col.banco=c;
+        else if(h.indexOf('AGENCIA')===0) col.ag=c;
+        else if(h.indexOf('CONTA')===0) col.conta=c;
+        else if(h.indexOf('FORMA')===0) col.forma=c;
+        else if(h.indexOf('CHAVE')===0) col.chave=c;
+        else if(h==='VALOR') col.valor=c;
+      }
+      for(var r=1;r<rows.length;r++){
+        var g=function(k){ return col[k]==null?'':String(rows[r][col[k]]==null?'':rows[r][col[k]]).trim(); };
+        var nome=g('nome'), valor=toNum(col.valor==null?0:rows[r][col.valor]);
+        if(!nome || !valor) continue;           // pula linhas vazias e a linha de total
+        var chave=g('chave').replace(/^[\s:]+/,'').trim();
+        var forma=norm(g('forma'));
+        if(!forma){ forma = chave.indexOf('@')>-1 ? 'PIX' : (chave.replace(/\D/g,'').length>=44 ? 'BOLETO' : ''); }
+        if(forma==='BOLETO') chave=chave.replace(/[\s.]/g,'');
+        items.push({ id:[nome,valor.toFixed(2),chave,g('conta')].join('|'), nome:nome, doc:g('doc'),
+          banco:g('banco'), ag:g('ag'), conta:g('conta'), forma:forma, chave:chave, valor:valor });
+      }
+    });
+    return items;
+  }
+
+  function loadFile(file){
+    showMsg('');
+    var rd=new FileReader();
+    rd.onerror=function(){ showMsg('Não foi possível ler o arquivo.'); };
+    rd.onload=function(e){
+      try{
+        var wb=XLSX.read(e.target.result,{type:'array'});
+        var items=parseSheet(wb.Sheets[wb.SheetNames[0]]);
+        if(!items.length){ showMsg('Não encontrei lançamentos. Confira se a planilha tem as colunas TITULARIDADE e VALOR na primeira linha.'); return; }
+        var keep={};                          // mantém o progresso dos itens que já estavam marcados
+        items.forEach(function(it){ if(state.done[it.id]) keep[it.id]=state.done[it.id]; });
+        state={file:file.name,items:items,done:keep,sort:state.sort||'orig'};
+        save(); render();
+      }catch(err){ showMsg('Erro ao abrir a planilha: '+err.message); }
+    };
+    rd.readAsArrayBuffer(file);
+  }
+
+  /* ---------- tela ---------- */
+  function typeRank(f){ var n=norm(f); if(n.indexOf('PIX')>-1) return 0; if(n.indexOf('TEF')>-1) return 1; if(n.indexOf('BOLET')>-1) return 2; return 3; }
+  function sortRows(arr){
+    if(state.sort==='name') return arr.slice().sort(function(a,b){ return a.nome.localeCompare(b.nome,'pt-BR'); });
+    if(state.sort==='type') return arr.slice().sort(function(a,b){ var d=typeRank(a.forma)-typeRank(b.forma); return d!==0?d:a.nome.localeCompare(b.nome,'pt-BR'); });
+    return arr;
+  }
+  function chip(it,f,label,val,cls){
+    return '<button type="button" class="chip '+(cls||'')+'" data-id="'+esc(it.id)+'" data-f="'+f+'" title="Copiar">'
+      +'<span class="k">'+esc(label)+'</span><span class="v">'+esc(val)+'</span></button>';
+  }
+  function rowHtml(it,done){
+    var chaveLbl = it.forma==='BOLETO' ? 'Código de barras' : (it.forma==='PIX'?'Chave Pix':'Chave / código');
+    var extras='';
+    if(it.doc)   extras+=chip(it,'doc','CNPJ/CPF',it.doc);
+    if(it.banco) extras+=chip(it,'banco','Banco',bankLabel(it.banco));
+    if(it.ag)    extras+=chip(it,'ag','Agência',it.ag);
+    if(it.conta) extras+=chip(it,'conta','Conta',it.conta);
+    var badge = it.forma ? '<span class="badge '+it.forma.toLowerCase()+'">'+esc(it.forma)+'</span>' : '';
+    return '<div class="row'+(done?' is-done':'')+'" data-row="'+esc(it.id)+'">'
+      +'<label class="check"><input type="checkbox" data-check="'+esc(it.id)+'"'+(done?' checked':'')+' aria-label="Marcar '+esc(it.nome)+' como feita">'
+      +'<span class="box"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></label>'
+      +'<div class="who"><button type="button" class="name namecopy" data-id="'+esc(it.id)+'" data-f="nome" title="Copiar nome">'+esc(it.nome)+badge+'</button>'+(extras?'<div class="extras">'+extras+'</div>':'')+'</div>'
+      +(it.chave?chip(it,'chave',chaveLbl,it.chave,'main key'):'')
+      +chip(it,'valor','Valor',brl(it.valor),'main val')
+      +'</div>';
+  }
+  function render(){
+    $('#fileName').textContent = state.file ? state.file : 'Nenhuma planilha carregada';
+    $('#clearBtn').hidden = !state.items.length;
+    renderGen();
+    if(!state.items.length){
+      app.innerHTML='<div class="drop"><strong>Carregue a planilha de pagamentos</strong>Use o botão acima ou arraste o arquivo .xlsx para esta página.</div>';
+      return;
+    }
+    var pend=[],feitos=[],tot=0,totDone=0;
+    state.items.forEach(function(it){
+      tot+=it.valor;
+      if(state.done[it.id]){ feitos.push(it); totDone+=it.valor; } else pend.push(it);
+    });
+    pend=sortRows(pend); feitos=sortRows(feitos);
+    $('#sortSel').value=state.sort||'orig';
+    var pct = state.items.length ? Math.round(feitos.length/state.items.length*100) : 0;
+    var h='<div class="summary"><div class="nums">'
+      +'<div><div class="big">'+pend.length+' de '+state.items.length+'</div><div class="lbl">transferências faltando</div></div>'
+      +'<div><div class="big">'+brl(tot-totDone)+'</div><div class="lbl">ainda a pagar</div></div>'
+      +'<div><div class="big">'+brl(totDone)+'</div><div class="lbl">já pago de '+brl(tot)+'</div></div>'
+      +'</div><div class="bar"><i style="width:'+pct+'%"></i></div></div>';
+    h+='<div class="list">'+(pend.length?pend.map(function(i){return rowHtml(i,false);}).join(''):'<div class="drop"><strong>Tudo pago</strong>Nenhuma transferência pendente.</div>')+'</div>';
+    if(feitos.length) h+='<details><summary>Já feitas ('+feitos.length+')</summary><div class="list">'+feitos.map(function(i){return rowHtml(i,true);}).join('')+'</div></details>';
+    var open=app.querySelector('details'); var wasOpen=open&&open.open;
+    app.innerHTML=h;
+    if(wasOpen){ var d=app.querySelector('details'); if(d) d.open=true; }
+  }
+
+  /* ---------- copiar ---------- */
+  function copyText(t){
+    if(navigator.clipboard && window.isSecureContext!==false){
+      return navigator.clipboard.writeText(t).catch(function(){ return legacy(t); });
+    }
+    return legacy(t);
+  }
+  function legacy(t){
+    return new Promise(function(res,rej){
+      var a=document.createElement('textarea'); a.value=t; a.style.position='fixed'; a.style.opacity='0';
+      document.body.appendChild(a); a.select();
+      try{ document.execCommand('copy') ? res() : rej(); }catch(e){ rej(e); }
+      document.body.removeChild(a);
+    });
+  }
+  function fieldValue(it,f){
+    if(f==='valor') return it.valor.toFixed(2).replace('.',',');   // 1234,50 — formato aceito nos apps de banco
+    if(f==='banco') return bankLabel(it.banco);                     // 457 - UY3SCD S/A
+    return it[f];
+  }
+
+  /* ---------- eventos ---------- */
+  app.addEventListener('click',function(e){
+    var c=e.target.closest('.chip,.namecopy'); if(!c) return;
+    var it=state.items.filter(function(x){return x.id===c.dataset.id;})[0]; if(!it) return;
+    var val=fieldValue(it,c.dataset.f);
+    copyText(val).then(function(){
+      toast('Copiado: '+(c.dataset.f==='valor'?val:(String(val).length>28?String(val).slice(0,28)+'…':val)));
+      c.classList.add('ok'); setTimeout(function(){c.classList.remove('ok');},1200);
+    },function(){ toast('Não consegui copiar. Selecione e copie manualmente.'); });
+  });
+  app.addEventListener('change',function(e){
+    var id=e.target.dataset&&e.target.dataset.check; if(!id) return;
+    var row=e.target.closest('.row');
+    function apply(){ if(e.target.checked) state.done[id]=Date.now(); else delete state.done[id]; save(); render(); }
+    if(e.target.checked && row){ row.classList.add('leaving'); setTimeout(apply,220); } else apply();
+  });
+  $('#sortSel').addEventListener('change',function(){ state.sort=this.value; save(); render(); });
+  $('#fileInput').addEventListener('change',function(e){ if(e.target.files[0]) loadFile(e.target.files[0]); e.target.value=''; });
+  $('#clearBtn').addEventListener('click',function(){
+    if(confirm('Apagar a planilha carregada e todo o progresso?')){ state={file:'',items:[],done:{}}; save(); render(); }
+  });
+  ['dragenter','dragover'].forEach(function(n){ window.addEventListener(n,function(e){ e.preventDefault(); document.body.classList.add('dragging'); }); });
+  ['dragleave','drop'].forEach(function(n){ window.addEventListener(n,function(e){ e.preventDefault(); document.body.classList.remove('dragging'); }); });
+  window.addEventListener('drop',function(e){ var f=e.dataTransfer&&e.dataTransfer.files[0]; if(f) loadFile(f); });
+
+  /* ---------- geração das planilhas do sistema (PIX e Transferências) ---------- */
+  var ORIG_STORE='transferencias:origem:v1';
+  var ORIG_DEF={ doc:'71.679.229/0001-42', conta:'00103833-0', fin:'Credito Em Conta' };
+  var FINALIDADES=['Ajuste Posição Mercado Futuro','Aplicação Financeira Em Nome Do Cliente Remetente','Contratos Referenciados Ações/Índices Ações Bv/Bmf','Credito Em Conta','Doação Com Incentivo Fiscal','Oper Renda Fixa E Variável Com Utilização Intermediário','Operacoes Compra E Venda De Ações Bv/Bmb','Pagamento A Concessionárias De Servico Público','Pagamento De Aluguéis E Taxas De Condomínio','Pagamento De Dividendos','Pagamento De Duplicatas E Títulos','Pagamento De Fornecedores','Pagamento De Honorários','Pagamento De Impostos, Tributos E Taxas','Pagamento De Mensalidade Escolar','Pagamento De Salários','Patrocínio Com Incentivo Fiscal','Pensao Alimenticia','Resgate Aplic. Financ. Cliente P/Cta De Sua Titularidade','Restituição De Imposto De Renda','Transferência Entre Contas De Mesma Titularidade','Outros'];
+  var MESMA_TIT='Transferência Entre Contas De Mesma Titularidade';
+  var MAX_LINHAS=170;   // os modelos do sistema vão da linha 2 à 171
+  var FMT_VALOR='[$R$-416]\\ #,##0.00;[RED]\\-[$R$-416]\\ #,##0.00';
+  // nomes de banco mais comuns → código COMPE (usado só quando o texto não traz o número)
+  var BANCOS=[['BRADESCO','237'],['ITAU','341'],['SANTANDER','033'],['BANCO DO BRASIL','001'],['BB ','001'],['CAIXA','104'],['CEF','104'],
+    ['NUBANK','260'],['NU PAGAMENTOS','260'],['INTER','077'],['SICOOB','756'],['SICREDI','748'],['SAFRA','422'],['BTG','208'],['C6','336'],
+    ['ORIGINAL','212'],['BANRISUL','041'],['MERCADO PAGO','323'],['PAGSEGURO','290'],['PAGBANK','290'],['STONE','197'],['CORA','403'],
+    ['DAYCOVAL','707'],['SOFISA','637'],['BMG','318'],['PAN','623'],['XP','102'],['VORTX','310'],['UY3','457'],['HEMERA','448'],['ABC','246'],['BS2','218'],['NEON','655']];
+
+  var orig=ORIG_DEF;
+  try{ var so=JSON.parse(localStorage.getItem(ORIG_STORE)||'null'); if(so) orig={doc:so.doc||ORIG_DEF.doc,conta:so.conta||ORIG_DEF.conta,fin:so.fin||ORIG_DEF.fin,data:so.data||''}; }catch(e){}
+  function saveOrig(){ try{ localStorage.setItem(ORIG_STORE,JSON.stringify(orig)); }catch(e){} }
+
+  function digits(s){ return String(s==null?'':s).replace(/\D/g,''); }
+  function fmtDoc(s){
+    var d=digits(s);
+    if(d.length===14) return d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/,'$1.$2.$3/$4-$5');
+    if(d.length===11) return d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/,'$1.$2.$3-$4');
+    return String(s||'').trim();
+  }
+  function cpfValido(d){
+    if(d.length!==11 || /^(\d)\1+$/.test(d)) return false;
+    for(var t=9;t<11;t++){ var s=0; for(var i=0;i<t;i++) s+=+d[i]*(t+1-i); if(((s*10)%11)%10!==+d[t]) return false; }
+    return true;
+  }
+  // Descobre o tipo da chave Pix e devolve a chave no formato do modelo
+  function pixKey(raw){
+    var k=String(raw||'').replace(/^[\s:]+/,'').trim(), d=digits(k);
+    if(!k) return {tipo:'',chave:''};
+    if(k.indexOf('@')>-1) return {tipo:'Email',chave:k.replace(/\s+/g,'').toLowerCase()};
+    if(/^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i.test(k)) return {tipo:'Chave Aleatória',chave:k.toLowerCase()};
+    if(/^\+/.test(k) || /\(\d{2}\)/.test(k)) return {tipo:'Celular',chave:'+'+(/^\+/.test(k)?d:'55'+d)};
+    if(d.length===14) return {tipo:'CNPJ',chave:fmtDoc(d)};
+    if(d.length===11 && cpfValido(d)) return {tipo:'CPF',chave:fmtDoc(d)};
+    if(d.length===11 || d.length===10) return {tipo:'Celular',chave:'+55'+d};
+    if(d.length===13 && d.indexOf('55')===0) return {tipo:'Celular',chave:'+'+d};
+    return {tipo:'',chave:k};
+  }
+  function bankCode(b){
+    var s=String(b||''), m=s.match(/\((\d{1,3})\)/)||s.match(/(?:^|\D)(\d{3})(?:\D|$)/)||s.match(/^\s*(\d{1,3})\s*$/);
+    if(m) return ('00'+m[1]).slice(-3);
+    var n=' '+norm(s)+' ';
+    for(var i=0;i<BANCOS.length;i++){ if(n.indexOf(' '+BANCOS[i][0])>-1) return BANCOS[i][1]; }
+    return '';
+  }
+  // Só para exibir/copiar no HTML: "UY3SCD S/A (457)" → "457 - UY3SCD S/A", "HEMERA 448" → "448 - HEMERA"
+  function bankLabel(b){
+    var s=String(b||'').trim(), code=bankCode(s); if(!code) return s;
+    var n=String(+code), re='0*'+n;
+    var nome=s.replace(new RegExp('\\(\\s*'+re+'\\s*\\)'),' ')
+              .replace(new RegExp('(^|\\D)'+re+'(?=\\D|$)'),'$1 ')
+              .replace(/\s+/g,' ').replace(/^[\s\-–]+|[\s\-–]+$/g,'').trim();
+    return nome ? code+' - '+nome : code;
+  }
+  function fmtAg(a){ var s=String(a||'').trim(); return /^\d{1,3}$/.test(s)?('000'+s).slice(-4):s; }
+  function fmtConta(c){ var s=String(c||'').trim(); return /^\d{2,}$/.test(s) ? s.slice(0,-1)+'-'+s.slice(-1) : s; }
+  // Regra do sistema: Data da Solicitação (Transferências) = sempre hoje; Data Agendamento (PIX) = sempre vazia
+  function hoje(){ var d=new Date(); return ('0'+d.getDate()).slice(-2)+'/'+('0'+(d.getMonth()+1)).slice(-2)+'/'+d.getFullYear(); }
+  function isPix(it){ return norm(it.forma).indexOf('PIX')>-1; }
+  function isTef(it){ var f=norm(it.forma); return f.indexOf('TEF')>-1 || f.indexOf('TED')>-1 || f.indexOf('TRANSF')>-1; }
+
+  function buildPix(){
+    var rows=[],warn=[],data='';   // Data Agendamento do PIX: sempre vazia
+    state.items.filter(isPix).forEach(function(it){
+      var nome=it.nome.trim(), k=pixKey(it.chave), porConta=!it.chave && it.conta;
+      var docDest=fmtDoc(it.doc) || (k.tipo==='CPF'||k.tipo==='CNPJ' ? k.chave : '');
+      if(porConta){
+        var bc=bankCode(it.banco);
+        if(!bc) warn.push(nome+': não identifiquei o código do banco "'+it.banco+'"');
+        rows.push([orig.doc,orig.conta,'Dados da Conta','','',fmtAg(it.ag),fmtConta(it.conta),bc,docDest,nome,'Conta Corrente',it.valor,data,'']);
+      }else{
+        if(!k.chave) warn.push(nome+': PIX sem chave nem dados de conta');
+        else if(!k.tipo) warn.push(nome+': não reconheci o tipo da chave "'+k.chave+'"');
+        rows.push([orig.doc,orig.conta,'Chave',k.tipo,k.chave,'','','',docDest,nome,'Conta Corrente',it.valor,data,'']);
+      }
+    });
+    return {rows:rows,warn:warn};
+  }
+  function buildTef(){
+    var rows=[],warn=[],data=hoje(), od=digits(orig.doc);
+    state.items.filter(isTef).forEach(function(it){
+      var nome=it.nome.trim(), bc=bankCode(it.banco), docDest=fmtDoc(it.doc);
+      if(!bc) warn.push(nome+': não identifiquei o código do banco "'+it.banco+'"');
+      if(!it.ag || !it.conta) warn.push(nome+': faltam agência ou conta');
+      if(!docDest) warn.push(nome+': falta o CPF/CNPJ de destino');
+      var fin = digits(docDest)===od && od ? MESMA_TIT : orig.fin;
+      rows.push([orig.doc,orig.conta,fmtAg(it.ag),fmtConta(it.conta),bc,docDest,nome,'Conta Corrente',fin,it.valor,data]);
+    });
+    return {rows:rows,warn:warn};
+  }
+
+  function makeSheet(header,rows,valCol,widths){
+    var ws=XLSX.utils.aoa_to_sheet([header].concat(rows));
+    for(var r=1;r<=rows.length;r++){
+      for(var c=0;c<header.length;c++){
+        var ref=XLSX.utils.encode_cell({r:r,c:c}), v=rows[r-1][c];
+        if(c===valCol) ws[ref]={t:'n',v:v,z:FMT_VALOR};
+        else if(v==='' || v==null) delete ws[ref];
+        else ws[ref]={t:'s',v:String(v),z:'@'};
+      }
+    }
+    ws['!cols']=widths.map(function(w){return {wch:w};});
+    return ws;
+  }
+  function listSheet(title,vals){ return XLSX.utils.aoa_to_sheet([[title]].concat(vals.map(function(v){return [v];}))); }
+  function baseName(){ return (state.file||'planilha').replace(/\.[^.]+$/,''); }
+
+  function downloadPix(){
+    var b=buildPix(); if(!b.rows.length) return toast('Nenhum PIX na planilha');
+    var wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,makeSheet(['CPF/CNPJ Origem','Conta Origem','Tipo','Tipo Chave','Chave','Agência Destino','Conta Destino','Código do Banco Destino','CPF/CNPJ Destino','Nome Destino','Tipo Destino','Valor','Data Agendamento','Descrição'],
+      b.rows,11,[23,19,16,16,36,25,21,33,31,32,18,19,20,32]),'Planilha1');
+    XLSX.utils.book_append_sheet(wb,listSheet('Tipo',['Chave','Dados da Conta']),'ExemplosTipo');
+    XLSX.utils.book_append_sheet(wb,listSheet('Tipo Chave',['CPF','CNPJ','Celular','Email','Chave Aleatória']),'ExemplosTipoChave');
+    XLSX.utils.book_append_sheet(wb,listSheet('Tipo Destino',['Conta Corrente','Conta Pagamento','Conta Poupança','Conta Salário']),'ExemplosTipoDestino');
+    XLSX.writeFile(wb,'pix '+baseName()+'.xlsx');
+    toast(b.rows.length+' PIX exportados');
+  }
+  function downloadTef(){
+    var b=buildTef(); if(!b.rows.length) return toast('Nenhuma TEF na planilha');
+    var wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,makeSheet(['CPF/CNPJ Origem','Conta Origem','Agência Destino','Conta Destino','Código do Banco Destino','CPF/CNPJ Destino','Nome Destino','Tipo Destino','Finalidade','Valor','Data da Solicitação'],
+      b.rows,9,[23,19,25,21,33,31,32,18,34,19,20]),'Planilha1');
+    XLSX.utils.book_append_sheet(wb,listSheet('Tipo Destino',['Conta Corrente','Conta Pagamento','Conta Poupança']),'ExemplosTipoDestino');
+    XLSX.utils.book_append_sheet(wb,listSheet('Finalidade',FINALIDADES),'ExemplosFinalidade');
+    XLSX.writeFile(wb,'transferencias '+baseName()+'.xlsx');
+    toast(b.rows.length+' transferências exportadas');
+  }
+
+  function renderGen(){
+    $('#oData').value=hoje();
+    var sec=$('#gen'); sec.hidden=!state.items.length;
+    if(!state.items.length) return;
+    var p=buildPix(), t=buildTef();
+    $('#btnPix').textContent='Baixar planilha PIX ('+p.rows.length+')'; $('#btnPix').disabled=!p.rows.length;
+    $('#btnTef').textContent='Baixar planilha Transferências ('+t.rows.length+')'; $('#btnTef').disabled=!t.rows.length;
+    var w=p.warn.map(function(x){return 'PIX · '+x;}).concat(t.warn.map(function(x){return 'TEF · '+x;}));
+    var semTipo=state.items.filter(function(it){ return !isPix(it)&&!isTef(it)&&norm(it.forma).indexOf('BOLET')<0; });
+    semTipo.forEach(function(it){ w.push(it.nome.trim()+': forma de pagamento vazia ou desconhecida, ficou de fora'); });
+    if(p.rows.length>MAX_LINHAS) w.push('PIX: '+p.rows.length+' linhas, acima das '+MAX_LINHAS+' do modelo');
+    if(t.rows.length>MAX_LINHAS) w.push('TEF: '+t.rows.length+' linhas, acima das '+MAX_LINHAS+' do modelo');
+    $('#genWarn').innerHTML = w.length ? '<div class="warn"><b>Confira antes de importar:</b><ul>'+w.map(function(x){return '<li>'+esc(x)+'</li>';}).join('')+'</ul></div>' : '';
+  }
+
+  (function initGen(){
+    $('#oFin').innerHTML=FINALIDADES.map(function(f){return '<option>'+esc(f)+'</option>';}).join('');
+    $('#oDoc').value=orig.doc; $('#oConta').value=orig.conta; $('#oFin').value=orig.fin; $('#oData').value=hoje();
+    [['#oDoc','doc'],['#oConta','conta'],['#oFin','fin']].forEach(function(p){
+      $(p[0]).addEventListener('change',function(){ orig[p[1]]=this.value.trim(); saveOrig(); renderGen(); });
+    });
+    $('#btnPix').addEventListener('click',downloadPix);
+    $('#btnTef').addEventListener('click',downloadTef);
+  })();
+
+  if(typeof XLSX==='undefined') showMsg('Não foi possível carregar a biblioteca de leitura de Excel. Conecte-se à internet e recarregue a página.');
+  load(); render();
+})();
+</script>
+</body>
+</html>
